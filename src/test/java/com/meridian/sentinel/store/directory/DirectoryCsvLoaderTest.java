@@ -170,13 +170,22 @@ class DirectoryCsvLoaderTest {
         assertTrue(closed.get());
     }
 
+    @Test
+    void acceptsNameAndDeskAtColumnLimits() throws Exception {
+        JdbcTemplate jdbcTemplate = mockJdbcTemplate("PostgreSQL");
+        stubSuccessfulBatches(jdbcTemplate);
+        String row = "u12345," + "N".repeat(200) + "," + "D".repeat(100) + ",EMEA,Y\n";
+
+        assertEquals(1, loader(jdbcTemplate, 10, 2).load(validCsv(row)));
+    }
+
     private static Stream<Arguments> invalidRows() {
-        String multibyteName = "\u00e9".repeat(9);
+        String multibyteName = "\u00e9".repeat(101);
         return Stream.of(
                 Arguments.of("bad-uid,Test User,RATES,EMEA,Y\n", "uid"),
-                Arguments.of("u12345,Name Longer Than Sixteen,RATES,EMEA,Y\n", "name"),
+                Arguments.of("u12345," + "N".repeat(201) + ",RATES,EMEA,Y\n", "name"),
                 Arguments.of("u12345," + multibyteName + ",RATES,EMEA,Y\n", "name"),
-                Arguments.of("u12345,Test User,DESK_NAME_TOO_LONG,EMEA,Y\n", "desk"),
+                Arguments.of("u12345,Test User," + "D".repeat(101) + ",EMEA,Y\n", "desk"),
                 Arguments.of("u12345,Test User,RATES,EMEA_TOO_LONG_REGION,Y\n", "region"),
                 Arguments.of("u12345,Test User,RATES,XYZ,Y\n", "region"),
                 Arguments.of("u12345,Test User,RATES,EMEA,yes\n", "active"),

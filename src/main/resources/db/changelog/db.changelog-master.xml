@@ -37,8 +37,8 @@
     <createTable tableName="DIM_PERSON">
       <column name="PERSON_KEY" type="BIGINT" autoIncrement="true"><constraints primaryKey="true" primaryKeyName="PK_DIM_PERSON" nullable="false"/></column>
       <column name="UID" type="VARCHAR(20)"><constraints nullable="false" unique="true" uniqueConstraintName="UK_DIM_PERSON_UID"/></column>
-      <column name="NAME" type="VARCHAR(16)"><constraints nullable="false"/></column>
-      <column name="DESK" type="VARCHAR(16)"><constraints nullable="false"/></column>
+      <column name="NAME" type="VARCHAR(200)"><constraints nullable="false"/></column>
+      <column name="DESK" type="VARCHAR(100)"><constraints nullable="false"/></column>
       <column name="REGION" type="VARCHAR(16)"><constraints nullable="false"/></column>
       <column name="ACTIVE" type="BOOLEAN"><constraints nullable="false"/></column>
     </createTable>
@@ -70,4 +70,9 @@
 
     <insert tableName="DIM_CONTRACT_VERSION"><column name="VERSION_CODE" value="1.0"/></insert>
   </changeSet>
+  <include file="003-feed-record.xml" relativeToChangelogFile="true"/>
+  <include file="004-workflow-progress.xml" relativeToChangelogFile="true"/>
+  <include file="005-outcome-hospital.xml" relativeToChangelogFile="true"/>
+  <include file="006-case-routing.xml" relativeToChangelogFile="true"/>
+  <include file="007-export-views.xml" relativeToChangelogFile="true"/>
 </databaseChangeLog>

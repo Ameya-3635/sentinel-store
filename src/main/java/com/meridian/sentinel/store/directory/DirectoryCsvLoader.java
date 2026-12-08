@@ -35,8 +35,8 @@ public class DirectoryCsvLoader {
     private static final Set<String> REQUIRED_HEADERS = Set.of("uid", "name", "desk", "region", "active");
     private static final Set<String> VALID_REGIONS = Set.of("EMEA", "AMER", "APAC");
     private static final int UID_MAX_LENGTH = 20;
-    private static final int NAME_MAX_LENGTH = 16;
-    private static final int DESK_MAX_LENGTH = 16;
+    private static final int NAME_MAX_LENGTH = 200;
+    private static final int DESK_MAX_LENGTH = 100;
     private static final int REGION_MAX_LENGTH = 16;
 
     private final JdbcTemplate jdbcTemplate;
