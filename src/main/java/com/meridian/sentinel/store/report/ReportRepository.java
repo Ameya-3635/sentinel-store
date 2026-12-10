@@ -9,20 +9,15 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ResourceLoader;
-import org.springframework.jdbc.core.ConnectionCallback;
+import com.meridian.sentinel.store.schema.SchemaContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class ReportRepository {
-    private static final Logger LOGGER = LoggerFactory.getLogger(ReportRepository.class);
-    private static final Pattern SCHEMA_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
-
     private final JdbcTemplate jdbc;
     private final ResourceLoader resources;
 
@@ -31,40 +26,40 @@ public class ReportRepository {
         this.resources = resources;
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> rejectedBySourceAndDay(String schema, String sourceSystem, LocalDate businessDate) {
         validateRange(businessDate, businessDate);
-        selectSchema(schema);
-        return query(sql("q1-rejected-by-source-day.sql"), sourceSystem, Date.valueOf(businessDate));
+        return query(schema, sql("q1-rejected-by-source-day.sql"), sourceSystem, Date.valueOf(businessDate));
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> eventVersions(String schema, String eventKey) {
         required(eventKey, "eventKey", 64);
-        selectSchema(schema);
-        return query(sql("q2-event-versions.sql"), eventKey);
+        return query(schema, sql("q2-event-versions.sql"), eventKey);
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> openSignificantTrades(String schema) {
-        selectSchema(schema);
-        return query(sql("q3-open-significant-trades.sql"));
+        return query(schema, sql("q3-open-significant-trades.sql"));
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> alertsForSubject(String schema, String uid) {
         required(uid, "subjectUid", 20);
-        selectSchema(schema);
-        return query(sql("q4-alert-subject.sql"), uid);
+        return query(schema, sql("q4-alert-subject.sql"), uid);
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> significantBreaches(String schema) {
-        selectSchema(schema);
-        return query(sql("q5-significant-breach.sql"));
+        return query(schema, sql("q5-significant-breach.sql"));
     }
 
+    @Transactional(readOnly = true)
     public List<Map<String, Object>> dailySourceCounts(String schema, LocalDate startDate, LocalDate endDate) {
         validateRange(startDate, endDate);
-        selectSchema(schema);
         Date start = Date.valueOf(startDate);
         Date end = Date.valueOf(endDate);
-        return query(sql("q6-daily-source-counts.sql"),
+        return query(schema, sql("q6-daily-source-counts.sql"),
                 start, end, start, end, start, end, start, end);
     }
 
@@ -83,29 +78,26 @@ public class ReportRepository {
         }
     }
 
-    private void selectSchema(String schema) {
-        if (schema == null || schema.isBlank()) {
-            throw new IllegalArgumentException("Report schema must be explicitly supplied.");
-        }
-        if (!SCHEMA_PATTERN.matcher(schema).matches()) {
-            throw new IllegalArgumentException("Invalid report schema identifier: " + schema);
-        }
-        String product = jdbc.execute((ConnectionCallback<String>) connection ->
-                connection.getMetaData().getDatabaseProductName());
-        String quoted = "\"" + schema.replace("\"", "\"\"") + "\"";
-        if (product != null && product.toLowerCase(Locale.ROOT).contains("postgresql")) {
-            jdbc.execute("SET search_path TO " + quoted);
-        } else if (product != null && product.toLowerCase(Locale.ROOT).contains("oracle")) {
-            String oracleSchema = "public".equalsIgnoreCase(schema) ? "SENTINEL" : schema.toUpperCase(Locale.ROOT);
-            jdbc.execute("ALTER SESSION SET CURRENT_SCHEMA = " + oracleSchema);
-        } else {
-            throw new IllegalArgumentException("Unsupported database for reports: " + product);
-        }
-        LOGGER.debug("Selected report schema schema={} product={}", schema, product);
-    }
-
-    private List<Map<String, Object>> query(String sql, Object... parameters) {
-        List<Map<String, Object>> rows = jdbc.queryForList(sql, parameters);
+    private List<Map<String, Object>> query(String schema, String sql, Object... parameters) {
+        List<Map<String, Object>> rows = SchemaContext.execute(jdbc, schema, (connection, selection) -> {
+            try (java.sql.PreparedStatement statement = connection.prepareStatement(sql)) {
+                for (int index = 0; index < parameters.length; index++) {
+                    statement.setObject(index + 1, parameters[index]);
+                }
+                try (java.sql.ResultSet result = statement.executeQuery()) {
+                    java.sql.ResultSetMetaData metadata = result.getMetaData();
+                    List<Map<String, Object>> selected = new java.util.ArrayList<>();
+                    while (result.next()) {
+                        Map<String, Object> row = new LinkedHashMap<>();
+                        for (int index = 1; index <= metadata.getColumnCount(); index++) {
+                            row.put(metadata.getColumnLabel(index).toLowerCase(Locale.ROOT), result.getObject(index));
+                        }
+                        selected.add(row);
+                    }
+                    return selected;
+                }
+            }
+        });
         List<Map<String, Object>> normalized = new java.util.ArrayList<>(rows.size());
         for (Map<String, Object> row : rows) {
             Map<String, Object> lower = new LinkedHashMap<>();

@@ -10,46 +10,41 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Locale;
-import java.util.regex.Pattern;
 
-import org.springframework.jdbc.core.ConnectionCallback;
+import com.meridian.sentinel.store.schema.SchemaContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 @Repository
 public class ExportRepository {
-    private static final Pattern SCHEMA_PATTERN = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
     private final JdbcTemplate jdbc;
 
     public ExportRepository(JdbcTemplate jdbc) {
         this.jdbc = jdbc;
     }
 
+    @Transactional(readOnly = true)
     public void export(String schema, ExportView view, Path destination) throws IOException {
         validateDestination(destination);
-        String product = jdbc.execute((ConnectionCallback<String>) connection ->
-                connection.getMetaData().getDatabaseProductName());
-        if (schema == null || schema.isBlank()) {
-            throw new IllegalArgumentException("Export schema must be explicitly supplied.");
-        }
-        if (!SCHEMA_PATTERN.matcher(schema).matches()) {
-            throw new IllegalArgumentException("Invalid export schema identifier: " + schema);
-        }
-        String quotedSchema = "\"" + schema.replace("\"", "\"\"") + "\"";
-        String qualification;
-        if (product != null && product.toLowerCase(Locale.ROOT).contains("postgresql")) {
-            jdbc.execute("SET search_path TO " + quotedSchema);
-            qualification = quotedSchema + ".";
-        } else if (product != null && product.toLowerCase(Locale.ROOT).contains("oracle")) {
-            String oracleSchema = schema.toUpperCase(Locale.ROOT);
-            jdbc.execute("ALTER SESSION SET CURRENT_SCHEMA = " + oracleSchema);
-            qualification = oracleSchema + ".";
-        } else {
-            throw new IllegalArgumentException("Unsupported database for export: " + product);
-        }
-
-        List<java.util.Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT * FROM " + qualification + view.tableName());
+        SchemaContext.validateSchema(schema);
+        List<java.util.Map<String, Object>> rows = SchemaContext.execute(jdbc, schema, (connection, selection) -> {
+            try (java.sql.PreparedStatement statement = connection.prepareStatement(
+                    "SELECT * FROM " + selection.qualification() + view.tableName())) {
+                try (java.sql.ResultSet result = statement.executeQuery()) {
+                    java.sql.ResultSetMetaData metadata = result.getMetaData();
+                    java.util.List<java.util.Map<String, Object>> selected = new java.util.ArrayList<>();
+                    while (result.next()) {
+                        java.util.Map<String, Object> row = new java.util.LinkedHashMap<>();
+                        for (int index = 1; index <= metadata.getColumnCount(); index++) {
+                            row.put(metadata.getColumnLabel(index).toLowerCase(Locale.ROOT), result.getObject(index));
+                        }
+                        selected.add(row);
+                    }
+                    return selected;
+                }
+            }
+        });
 
         try (Writer writer = Files.newBufferedWriter(destination, StandardCharsets.UTF_8)) {
             writeRow(writer, view.headers());
