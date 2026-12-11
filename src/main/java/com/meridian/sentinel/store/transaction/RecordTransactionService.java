@@ -163,7 +163,7 @@ public class RecordTransactionService {
     private FeedRecordInput rejectedInput(FeedRecordInput input, String reason) {
         return new FeedRecordInput(input.header(), input.record(), input.recordIndex(), input.versionNumber(),
                 false, false, reason, input.receivedAt(), input.topic(), input.partition(), input.offset(),
-                input.rawFilePath());
+                input.rawFilePath(), input.rawBytes());
     }
 
     private RuntimeException retryableIfConnectionFailure(DataAccessException exception) {

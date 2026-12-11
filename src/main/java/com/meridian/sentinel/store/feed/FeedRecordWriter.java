@@ -1,5 +1,6 @@
 package com.meridian.sentinel.store.feed;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -20,6 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.meridian.sentinel.store.archive.ArchiveWriter;
 import com.meridian.sentinel.store.transaction.DatabaseFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -41,10 +43,16 @@ public class FeedRecordWriter {
 
     private final JdbcTemplate jdbc;
     private final ResourceLoader resources;
+    private final ArchiveWriter archiveWriter;
 
     public FeedRecordWriter(JdbcTemplate jdbc, ResourceLoader resources) {
+        this(jdbc, resources, new ArchiveWriter("./archive"));
+    }
+
+    public FeedRecordWriter(JdbcTemplate jdbc, ResourceLoader resources, ArchiveWriter archiveWriter) {
         this.jdbc = jdbc;
         this.resources = resources;
+        this.archiveWriter = archiveWriter;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -59,11 +67,29 @@ public class FeedRecordWriter {
             validateAcceptedFields(header, common, mandatory);
         }
         String messageId = text(header, "messageId", 100);
+        String rawFilePath = input.rawFilePath();
+        if (input.rawBytes() != null) {
+            if (input.topic() == null || input.topic().isBlank()) {
+                throw new IllegalArgumentException("Raw archive bytes require a Kafka topic.");
+            }
+            LocalDate businessDate = date(header, "businessDate");
+            if (businessDate == null) {
+                throw new IllegalArgumentException("Raw archive bytes require a businessDate.");
+            }
+            try {
+                ArchiveWriter.ArchivedRecord archived = archiveWriter.archive(input.topic(), businessDate,
+                        messageId, input.recordIndex(), new ByteArrayInputStream(input.rawBytes()));
+                rawFilePath = archived.path().toString();
+            } catch (IOException exception) {
+                throw new IllegalStateException("Failed to archive record " + messageId + " index "
+                        + input.recordIndex(), exception);
+            }
+        }
         String eventKey = text(common, "eventKey", 64);
         if (input.accepted() && (messageId == null || eventKey == null)) {
             throw new IllegalArgumentException("Accepted records require representable messageId and eventKey.");
         }
-        if (!fits(input.rawFilePath(), 1000)) {
+        if (!fits(rawFilePath, 1000)) {
             throw new IllegalArgumentException("Raw file path exceeds the FACT_FEED_RECORD column capacity.");
         }
 
@@ -91,7 +117,7 @@ public class FeedRecordWriter {
         fact.put("KAFKA_TOPIC", bounded(input.topic(), 249));
         fact.put("KAFKA_PARTITION", input.partition());
         fact.put("PARTITION_OFFSET", input.offset());
-        fact.put("RAW_FILE_PATH", input.rawFilePath());
+        fact.put("RAW_FILE_PATH", rawFilePath);
 
         Boolean lowerCaseIdentifiers = jdbc.execute((ConnectionCallback<Boolean>) connection ->
             connection.getMetaData().storesLowerCaseIdentifiers());

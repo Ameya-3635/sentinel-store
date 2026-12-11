@@ -13,11 +13,14 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.io.IOException;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.meridian.sentinel.store.archive.ArchiveWriter;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -50,6 +53,30 @@ class FeedRecordWriterTest {
             IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
                     () -> writer.write(input(record)));
             assertTrue(exception.getMessage().contains("ownerName"));
+            verifyNoInteractions(jdbc);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
+    }
+
+    @Test
+    void archiveFailureStopsBeforeDatabaseAccess() throws Exception {
+        JdbcTemplate jdbc = mock(JdbcTemplate.class);
+        ArchiveWriter archiveWriter = mock(ArchiveWriter.class);
+        FeedRecordWriter writer = new FeedRecordWriter(jdbc, new DefaultResourceLoader(), archiveWriter);
+        ObjectNode header = MAPPER.createObjectNode();
+        header.put("messageId", "MSG-1");
+        header.put("businessDate", "2026-11-02");
+        FeedRecordInput input = new FeedRecordInput(header, MAPPER.createObjectNode(), 0, 1,
+                true, true, null, OffsetDateTime.now(ZoneOffset.UTC), "sentinel.feed.sign", 0, 1L,
+                "archive/placeholder.json", "raw".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        when(archiveWriter.archive(any(), any(LocalDate.class), any(), any(Integer.class), any()))
+                .thenThrow(new IOException("archive unavailable"));
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            IllegalStateException exception = assertThrows(IllegalStateException.class, () -> writer.write(input));
+            assertTrue(exception.getMessage().contains("MSG-1"));
+            verify(archiveWriter).archive(any(), any(LocalDate.class), any(), any(Integer.class), any());
             verifyNoInteractions(jdbc);
         } finally {
             TransactionSynchronizationManager.setActualTransactionActive(false);

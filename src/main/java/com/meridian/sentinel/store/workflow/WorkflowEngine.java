@@ -128,7 +128,7 @@ public class WorkflowEngine {
 
     private FeedRecordInput copy(FeedRecordInput input, JsonNode record, int version, String reason) {
         return new FeedRecordInput(input.header(), record, input.recordIndex(), version, true, true, reason,
-                input.receivedAt(), input.topic(), input.partition(), input.offset(), input.rawFilePath());
+                input.receivedAt(), input.topic(), input.partition(), input.offset(), input.rawFilePath(), input.rawBytes());
     }
 
     private Boolean technical(String workflow, JsonNode mandatory) {
