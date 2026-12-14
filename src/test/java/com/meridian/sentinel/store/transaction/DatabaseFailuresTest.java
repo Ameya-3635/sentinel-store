@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.SQLTransientConnectionException;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.meridian.sentinel.store.feed.FeedRecordWriter;
 import com.meridian.sentinel.store.transaction.HospitalCaseRepository.FailureClass;
@@ -17,6 +18,7 @@ import com.meridian.sentinel.store.workflow.MessageProgressStore;
 import com.meridian.sentinel.store.workflow.WorkflowEngine;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataAccessResourceFailureException;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 class DatabaseFailuresTest {
     @Test
@@ -42,6 +44,34 @@ class DatabaseFailuresTest {
                 () -> new Rejection(FailureClass.VALIDATION, "SCHEMA_MISSING:common.status", "REFERENTIAL_WAIT"));
         assertThrows(IllegalArgumentException.class,
                 () -> new Rejection(FailureClass.TRANSIENT, "RETRY_PENDING", "REJECT_TRANSIENT"));
+    }
+
+    @Test
+    void processDeliverySkipsValidationForACompletedDelivery() {
+        MessageProgressStore progress = mock(MessageProgressStore.class);
+        WorkflowEngine workflow = mock(WorkflowEngine.class);
+        FeedRecordWriter writer = mock(FeedRecordWriter.class);
+        OutcomeRepository outcomes = mock(OutcomeRepository.class);
+        HospitalCaseRepository cases = mock(HospitalCaseRepository.class);
+        RecordTransactionService service = new RecordTransactionService(progress, workflow, writer, outcomes, cases);
+        org.mockito.Mockito.when(progress.beginRecord(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.eq(1), org.mockito.ArgumentMatchers.eq(0)))
+                .thenReturn(MessageProgressStore.RecordStatus.MESSAGE_COMPLETE);
+        AtomicInteger callbacks = new AtomicInteger();
+
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            RecordTransactionService.ProcessingResult result = service.processDelivery(
+                    com.meridian.sentinel.store.workflow.MessageIdentity.deliveryId("duplicate"), 1, 0,
+                    () -> {
+                        callbacks.incrementAndGet();
+                        throw new AssertionError("Validation callback must be skipped for a duplicate delivery.");
+                    });
+            assertTrue(callbacks.get() == 0);
+            assertTrue(result.status() == RecordTransactionService.ProcessingStatus.DUPLICATE_DELIVERY);
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+        }
     }
 
     @Test

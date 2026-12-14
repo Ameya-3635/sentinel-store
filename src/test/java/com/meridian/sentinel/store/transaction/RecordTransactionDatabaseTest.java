@@ -25,6 +25,7 @@ import java.util.Locale;
 import java.util.UUID;
 import java.util.Set;
 import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -187,6 +188,33 @@ class RecordTransactionDatabaseTest {
         assertEquals(2, count("OUTCOME_LOG", messageId(rejected)));
         assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM OUTCOME_LOG WHERE MESSAGE_ID = ? AND RECORD_INDEX IS NULL",
                 Integer.class, messageId(rejected)));
+    }
+
+    @Test
+    void processDeliveryValidatesOnceAndDuplicateSkipsCallbackAgainstRealStore() {
+        FeedRecordInput accepted = input(true, "CREATE");
+        MessageIdentity identity = MessageIdentity.deliveryId(messageId(accepted));
+        AtomicInteger callbacks = new AtomicInteger();
+
+        ProcessingResult first = transaction.execute(status -> service.processDelivery(identity, 1, 0, () -> {
+            callbacks.incrementAndGet();
+            return new RecordTransactionService.ValidatedDelivery(accepted, null);
+        }));
+        ProcessingResult duplicate = transaction.execute(status -> service.processDelivery(identity, 1, 0, () -> {
+            callbacks.incrementAndGet();
+            return new RecordTransactionService.ValidatedDelivery(accepted, null);
+        }));
+
+        assertEquals(ProcessingStatus.APPLIED, first.status());
+        assertEquals(ProcessingStatus.DUPLICATE_DELIVERY, duplicate.status());
+        assertEquals(1, callbacks.get());
+        assertEquals(1, count("FACT_FEED_RECORD", messageId(accepted)));
+        assertEquals(2, count("OUTCOME_LOG", messageId(accepted)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM OUTCOME_LOG WHERE MESSAGE_ID = ? "
+                        + "AND OUTCOME = 'DUPLICATE_DELIVERY_IGNORED'", Integer.class, messageId(accepted)));
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM PROCESSED_MESSAGE "
+                        + "WHERE IDENTITY_TYPE = 'DELIVERY_ID' AND IDENTITY_VALUE = ?", Integer.class,
+                messageId(accepted)));
     }
 
     @Test

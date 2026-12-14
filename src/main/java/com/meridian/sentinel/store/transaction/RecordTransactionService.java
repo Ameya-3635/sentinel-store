@@ -37,6 +37,42 @@ public class RecordTransactionService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public ProcessingResult processDelivery(MessageIdentity identity, int recordCount,
+            DeliveryValidator validator) {
+        return processDelivery(identity, recordCount, 0, validator);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public ProcessingResult processDelivery(MessageIdentity identity, int recordCount, int recordIndex,
+            DeliveryValidator validator) {
+        OutcomeRepository.requireTransaction();
+        if (identity == null || identity.type() != MessageIdentity.Type.DELIVERY_ID
+                || validator == null) {
+            throw new IllegalArgumentException("Delivery identity and validator are required.");
+        }
+        try {
+            MessageProgressStore.RecordStatus status = progress.beginRecord(identity, recordCount, recordIndex);
+            if (status == MessageProgressStore.RecordStatus.RECORD_COMPLETE) {
+                return new ProcessingResult(ProcessingStatus.RECORD_COMPLETE, null, null, null, null);
+            }
+            if (status == MessageProgressStore.RecordStatus.MESSAGE_COMPLETE) {
+                appendOutcome(identity.value(), null, null, null, "DUPLICATE_DELIVERY_IGNORED", null,
+                        null, null, null, null, null, OffsetDateTime.now(ZoneOffset.UTC));
+                return new ProcessingResult(ProcessingStatus.DUPLICATE_DELIVERY,
+                        "DUPLICATE_DELIVERY_IGNORED", null, null, null);
+            }
+
+            ValidatedDelivery validated = validator.validate();
+            if (validated == null) {
+                throw new IllegalStateException("Feed validation returned no delivery decision.");
+            }
+            return processRecord(identity, recordCount, validated.input(), validated.rejection());
+        } catch (DataAccessException exception) {
+            throw retryableIfConnectionFailure(exception);
+        }
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public ProcessingResult processRecord(MessageIdentity identity, int recordCount, FeedRecordInput input,
             Rejection rejection) {
         OutcomeRepository.requireTransaction();
@@ -188,6 +224,22 @@ public class RecordTransactionService {
             throw new IllegalArgumentException(field + " is required and must fit its database column.");
         }
         return value;
+    }
+
+    @FunctionalInterface
+    public interface DeliveryValidator {
+        ValidatedDelivery validate();
+    }
+
+    public record ValidatedDelivery(FeedRecordInput input, Rejection rejection) {
+        public ValidatedDelivery {
+            if (input == null) {
+                throw new IllegalArgumentException("Validated delivery input is required.");
+            }
+            if (input.accepted() == (rejection != null)) {
+                throw new IllegalArgumentException("A rejected record requires a rejection; accepted records must not have one.");
+            }
+        }
     }
 
     public enum ProcessingStatus {
