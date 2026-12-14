@@ -1,6 +1,5 @@
 package com.meridian.sentinel.store.feed;
 
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -21,7 +20,6 @@ import java.util.Locale;
 import java.util.Map;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.meridian.sentinel.store.archive.ArchiveWriter;
 import com.meridian.sentinel.store.transaction.DatabaseFailures;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -43,16 +41,10 @@ public class FeedRecordWriter {
 
     private final JdbcTemplate jdbc;
     private final ResourceLoader resources;
-    private final ArchiveWriter archiveWriter;
 
     public FeedRecordWriter(JdbcTemplate jdbc, ResourceLoader resources) {
-        this(jdbc, resources, new ArchiveWriter("./archive"));
-    }
-
-    public FeedRecordWriter(JdbcTemplate jdbc, ResourceLoader resources, ArchiveWriter archiveWriter) {
         this.jdbc = jdbc;
         this.resources = resources;
-        this.archiveWriter = archiveWriter;
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -68,23 +60,6 @@ public class FeedRecordWriter {
         }
         String messageId = text(header, "messageId", 100);
         String rawFilePath = input.rawFilePath();
-        if (input.rawBytes() != null) {
-            if (input.topic() == null || input.topic().isBlank()) {
-                throw new IllegalArgumentException("Raw archive bytes require a Kafka topic.");
-            }
-            LocalDate businessDate = date(header, "businessDate");
-            if (businessDate == null) {
-                throw new IllegalArgumentException("Raw archive bytes require a businessDate.");
-            }
-            try {
-                ArchiveWriter.ArchivedRecord archived = archiveWriter.archive(input.topic(), businessDate,
-                        messageId, input.recordIndex(), new ByteArrayInputStream(input.rawBytes()));
-                rawFilePath = archived.path().toString();
-            } catch (IOException exception) {
-                throw new IllegalStateException("Failed to archive record " + messageId + " index "
-                        + input.recordIndex(), exception);
-            }
-        }
         String eventKey = text(common, "eventKey", 64);
         if (input.accepted() && (messageId == null || eventKey == null)) {
             throw new IllegalArgumentException("Accepted records require representable messageId and eventKey.");

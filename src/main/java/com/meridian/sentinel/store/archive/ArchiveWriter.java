@@ -29,7 +29,7 @@ import org.springframework.stereotype.Service;
 public class ArchiveWriter {
     private static final Logger LOGGER = LoggerFactory.getLogger(ArchiveWriter.class);
     private static final Pattern TOPIC_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,249}");
-    private static final Pattern ID_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,100}");
+    private static final Pattern SAFE_FILENAME_ID = Pattern.compile("[A-Za-z0-9._-]+");
     private static final Set<String> ALLOWED_TOPICS = Set.of(
             "sentinel.feed.sign", "sentinel.feed.alert", "sentinel.feed.breach",
             "sentinel.feed.retry", "sentinel.feed.dlq");
@@ -46,7 +46,9 @@ public class ArchiveWriter {
     public ArchivedRecord archive(String topic, LocalDate businessDate, String messageId,
             int recordIndex, InputStream sourceBytes) throws IOException {
         validateTopic(topic);
-        validateMessageId(messageId);
+        if (messageId == null || messageId.isBlank()) {
+            throw new IllegalArgumentException("Archive messageId is required.");
+        }
         if (recordIndex < 0) {
             throw new IllegalArgumentException("Archive recordIndex must be non-negative.");
         }
@@ -61,7 +63,7 @@ public class ArchiveWriter {
                 .resolve(topic)
                 .resolve(String.format(Locale.ROOT, "%04d", businessDate.getYear()))
                 .resolve(String.format(Locale.ROOT, "%02d", businessDate.getMonthValue()))
-                .resolve(messageId + "_rec" + recordIndex + ".json")
+                .resolve(filenameMessageId(messageId) + "_rec" + recordIndex + ".json")
                 .normalize();
         ensureInsideArchiveRoot(target);
 
@@ -126,10 +128,11 @@ public class ArchiveWriter {
         }
     }
 
-    private void validateMessageId(String messageId) {
-        if (messageId == null || !ID_PATTERN.matcher(messageId).matches()) {
-            throw new IllegalArgumentException("Invalid archive messageId: " + messageId);
+    private String filenameMessageId(String messageId) {
+        if (SAFE_FILENAME_ID.matcher(messageId).matches()) {
+            return messageId;
         }
+        return "~" + sha256(messageId.getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 
     private void ensureInsideArchiveRoot(Path target) {

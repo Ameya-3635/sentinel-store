@@ -136,7 +136,7 @@ mvn -f pom.xml -Dtest=ArchiveWriterTest test
 mvn -f pom.xml -Dtest=FeedRecordWriterTest test
 ```
 
-Archive paths are collision-safe and deterministic under the configured root. Do not add automatic orphan cleanup. A database rollback test must verify that the archive remains, identical retries reuse it, different bytes collide, and exactly one fact references it after commit.
+Archive paths are collision-safe and deterministic under the configured root. The feed owner must call `ArchiveWriter.archive(...)` before entering `RecordTransactionService.processDelivery(...)`, obtain the resulting path, and pass that path in `FeedRecordInput.rawFilePath`. `FeedRecordWriter` must not perform filesystem I/O while holding a database transaction. Do not add automatic orphan cleanup. A database rollback test must verify that the archive remains, identical retries reuse it, different bytes collide, and exactly one fact references it after commit.
 
 ## Partitioning status
 

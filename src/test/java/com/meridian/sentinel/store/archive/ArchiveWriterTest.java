@@ -53,16 +53,19 @@ class ArchiveWriterTest {
     }
 
     @Test
-    void rejectsTraversalAndInvalidIdentifiersBeforeWriting() {
+    void acceptsJsonMessageIdsAndSafelyEncodesUnsafeFilenameComponents() throws Exception {
         ArchiveWriter writer = new ArchiveWriter(tempDirectory.resolve("safe").toString());
 
-        assertThrows(IllegalArgumentException.class, () -> writer.archive("sentinel.feed.sign", LocalDate.of(2026, 11, 2),
-                "../MESSAGE", 0, new ByteArrayInputStream(new byte[] {1})));
+        ArchiveWriter.ArchivedRecord archived = writer.archive("sentinel.feed.sign", LocalDate.of(2026, 11, 2),
+                "../MESSAGE with space/✓", 0, new ByteArrayInputStream(new byte[] {1}));
+
+        assertTrue(archived.path().getFileName().toString().startsWith("~"));
+        assertTrue(archived.path().startsWith(tempDirectory.resolve("safe").normalize()));
+        assertFalse(tempDirectory.resolve("outside").resolve("MESSAGE_rec0.json").toFile().exists());
         assertThrows(IllegalArgumentException.class, () -> writer.archive("../../outside", LocalDate.of(2026, 11, 2),
                 "MESSAGE", 0, new ByteArrayInputStream(new byte[] {1})));
         assertThrows(IllegalArgumentException.class, () -> writer.archive("sentinel.feed.sign", LocalDate.of(2026, 11, 2),
                 "MESSAGE", -1, new ByteArrayInputStream(new byte[] {1})));
-        assertFalse(tempDirectory.resolve("safe").resolve("outside").toFile().exists());
     }
 
     @Test
