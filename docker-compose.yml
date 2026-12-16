@@ -1,0 +1,49 @@
+services:
+  # postgres:
+  #   image: postgres:16.3-alpine
+  #   environment:
+  #     POSTGRES_DB: sentinel_store
+  #     POSTGRES_USER: ${SENTINEL_STORE_DB_USERNAME:-sentinel_store}
+  #     POSTGRES_PASSWORD: ${SENTINEL_STORE_DB_PASSWORD:-sentinel_store}
+  #   ports:
+  #     - "${POSTGRES_HOST_PORT:-5432}:5432"
+  #   volumes:
+  #     - sentinel-store-postgres-data:/var/lib/postgresql/data
+  #   healthcheck:
+  #     test: ["CMD-SHELL", "pg_isready -U ${SENTINEL_STORE_DB_USERNAME:-sentinel_store} -d sentinel_store"]
+  #     interval: 5s
+  #     timeout: 5s
+  #     retries: 20
+
+  sentinel-store:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVER_PORT: 8080
+      SENTINEL_STORE_DB_URL: "${SENTINEL_STORE_DB_URL:-jdbc:postgresql://postgres:5432/sentinel_store}"
+      SENTINEL_STORE_DB_USERNAME: "${SENTINEL_STORE_DB_USERNAME:-sentinel_store}"
+      SENTINEL_STORE_DB_PASSWORD: "${SENTINEL_STORE_DB_PASSWORD:-sentinel_store}"
+      SENTINEL_STORE_POOL_SIZE: "${SENTINEL_STORE_POOL_SIZE:-4}"
+      SENTINEL_STORE_CONNECTION_TIMEOUT_MS: "${SENTINEL_STORE_CONNECTION_TIMEOUT_MS:-30000}"
+      SENTINEL_STORE_QUERY_TIMEOUT_SECONDS: "${SENTINEL_STORE_QUERY_TIMEOUT_SECONDS:-30}"
+      SENTINEL_STORE_ARCHIVE_ROOT: "${SENTINEL_STORE_ARCHIVE_ROOT:-/archive}"
+      SENTINEL_STORE_EXPORT_SCHEMA: "${SENTINEL_STORE_EXPORT_SCHEMA:-public}"
+      SENTINEL_STORE_DIRECTORY_BATCH_SIZE: "${SENTINEL_STORE_DIRECTORY_BATCH_SIZE:-250}"
+      SENTINEL_STORE_ORACLE_UNIQUE_CONFLICT_RETRIES: "${SENTINEL_STORE_ORACLE_UNIQUE_CONFLICT_RETRIES:-2}"
+    ports:
+      - "${STORE_HTTP_PORT:-8080}:8080"
+    volumes:
+      - sentinel-store-archive:/archive
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  sentinel-store-postgres-data:
+  sentinel-store-archive:
